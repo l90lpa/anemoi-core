@@ -41,7 +41,8 @@ def _split(input_: Tensor, dim_: int, shapes_: tuple, group: Optional[ProcessGro
     # Bypass the function if we are using only 1 GPU.
     comm_size = dist.get_world_size(group=group)
     if comm_size == 1:
-        return input_
+        # forward-mode AD requires a genuine view here, not the bare input, since jvp mirrors this op
+        return input_.view_as(input_)
 
     # sanity checks
     assert dim_ < input_.dim(), f"Error, cannot split along {dim_} for tensor with {input_.dim()} dimensions."
@@ -83,7 +84,8 @@ def _gather(
     comm_size = dist.get_world_size(group=group)
     # Bypass the function if we are using only 1 GPU.
     if comm_size == 1:
-        return input_
+        # forward-mode AD requires a genuine view here, not the bare input, since jvp mirrors this op
+        return input_.view_as(input_)
 
     # sanity checks
     assert dim_ < input_.dim(), f"Error, cannot gather along {dim_} for tensor with {input_.dim()} dimensions."
@@ -129,7 +131,8 @@ def _reduce(input_: Tensor, use_fp32: Optional[bool] = True, group: Optional[Pro
     comm_size = dist.get_world_size(group=group)
     # Bypass the function if we are using only 1 GPU.
     if comm_size == 1:
-        return input_
+        # forward-mode AD requires a genuine view here, not the bare input, since jvp mirrors this op
+        return input_.view_as(input_)
 
     # All-reduce.
     if use_fp32:
@@ -140,4 +143,7 @@ def _reduce(input_: Tensor, use_fp32: Optional[bool] = True, group: Optional[Pro
     else:
         dist.all_reduce(input_, group=group)
 
-    return input_
+    # dtype casts above may be no-ops that return the same object (e.g. an already-fp32 input with
+    # use_fp32=True); guarantee a genuine view so forward-mode AD's view-consistency check is satisfied
+    # regardless of that dtype-cast edge case.
+    return input_.view_as(input_)

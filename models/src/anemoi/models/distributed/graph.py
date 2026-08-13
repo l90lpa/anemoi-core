@@ -147,7 +147,7 @@ class _SyncParallelSection(torch.autograd.Function):
         ctx.shapes = shapes_
         if mgroup_:
             return _gather(input_, dim_, shapes_, group=mgroup_)
-        return input_
+        return input_.view_as(input_)
 
     @staticmethod
     def backward(ctx, grad_output):
@@ -160,6 +160,12 @@ class _SyncParallelSection(torch.autograd.Function):
                 None,
             )
         return grad_output, None, None, None
+
+    @staticmethod
+    def jvp(ctx, input_t, dim_t, shapes_t, mgroup_t):
+        if ctx.comm_group:
+            return _gather(input_t, ctx.dim, ctx.shapes, group=ctx.comm_group)
+        return input_t.view_as(input_t)
 
 
 class _ReduceShardParallelSection(torch.autograd.Function):
@@ -188,7 +194,7 @@ class _ReduceShardParallelSection(torch.autograd.Function):
         if mgroup_:
             input_ = _reduce(input_, group=mgroup_)
             return _split(input_, dim_, shapes_, group=mgroup_)
-        return input_
+        return input_.view_as(input_)
 
     @staticmethod
     def backward(ctx, grad_output):
@@ -200,6 +206,13 @@ class _ReduceShardParallelSection(torch.autograd.Function):
                 None,
             )
         return grad_output, None, None, None
+
+    @staticmethod
+    def jvp(ctx, input_t, dim_t, shapes_t, mgroup_t):
+        if ctx.comm_group:
+            input_t = _reduce(input_t, group=ctx.comm_group)
+            return _split(input_t, ctx.dim, ctx.shapes, group=ctx.comm_group)
+        return input_t.view_as(input_t)
 
 
 class _ShardParallelSection(torch.autograd.Function):
@@ -228,7 +241,7 @@ class _ShardParallelSection(torch.autograd.Function):
         ctx.gather_in_backward = gather_in_backward_
         if mgroup_:
             return _split(input_, dim_, shapes_, group=mgroup_)
-        return input_
+        return input_.view_as(input_)
 
     @staticmethod
     def backward(ctx, grad_output):
@@ -243,6 +256,12 @@ class _ShardParallelSection(torch.autograd.Function):
                 None,
             )
         return grad_output, None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, input_t, dim_t, shapes_t, gather_in_backward_t, mgroup_t):
+        if ctx.comm_group:
+            return _split(input_t, ctx.dim, ctx.shapes, group=ctx.comm_group)
+        return input_t.view_as(input_t)
 
 
 class _GatherParallelSection(torch.autograd.Function):
@@ -270,7 +289,7 @@ class _GatherParallelSection(torch.autograd.Function):
         ctx.shapes = shapes_
         if mgroup_:
             return _gather(input_, dim_, shapes_, group=mgroup_)
-        return input_
+        return input_.view_as(input_)
 
     @staticmethod
     def backward(ctx, grad_output):
@@ -283,16 +302,29 @@ class _GatherParallelSection(torch.autograd.Function):
             )
         return grad_output, None, None, None
 
+    @staticmethod
+    def jvp(ctx, input_t, dim_t, shapes_t, mgroup_t):
+        if ctx.comm_group:
+            return _gather(input_t, ctx.dim, ctx.shapes, group=ctx.comm_group)
+        return input_t.view_as(input_t)
+
 
 class _ReduceParallelSection(torch.autograd.Function):
     """All-reduce the input from the parallel section."""
 
     @staticmethod
     def forward(ctx, input_, mgroup_):
+        ctx.comm_group = mgroup_
         if mgroup_:
             return _reduce(input_, group=mgroup_)
-        return input_
+        return input_.view_as(input_)
 
     @staticmethod
     def backward(ctx, grad_output):
         return grad_output, None
+
+    @staticmethod
+    def jvp(ctx, input_t, mgroup_t):
+        if ctx.comm_group:
+            return _reduce(input_t, group=ctx.comm_group)
+        return input_t.view_as(input_t)

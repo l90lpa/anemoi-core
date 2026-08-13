@@ -27,7 +27,8 @@ def _headsalltoall(input_: Tensor, shapes: list, group: Optional[ProcessGroup] =
     comm_size = dist.get_world_size(group=group)
     # Bypass the function if we are using only 1 GPU.
     if comm_size == 1:
-        return input_
+        # forward-mode AD requires a genuine view here, not the bare input, since jvp mirrors this op
+        return input_.view_as(input_)
 
     # get input format
     input_format = get_memory_format(input_)
@@ -65,7 +66,8 @@ def _seqalltoall(input_: Tensor, shapes: list, group: Optional[ProcessGroup] = N
     comm_size = dist.get_world_size(group=group)
     # Bypass the function if we are using only 1 GPU.
     if comm_size == 1:
-        return input_
+        # forward-mode AD requires a genuine view here, not the bare input, since jvp mirrors this op
+        return input_.view_as(input_)
 
     comm_rank = dist.get_rank(group=group)
 
@@ -139,7 +141,7 @@ class _SplitHeadsParallelSection(torch.autograd.Function):
         ctx.comm_group = mgroup_
         if mgroup_:
             return _headsalltoall(input_, shapes_, group=mgroup_)
-        return input_
+        return input_.view_as(input_)
 
     @staticmethod
     def backward(ctx, grad_output):
@@ -151,6 +153,12 @@ class _SplitHeadsParallelSection(torch.autograd.Function):
             )
         return grad_output, None, None
 
+    @staticmethod
+    def jvp(ctx, input_t, shapes_t, mgroup_t):
+        if ctx.comm_group:
+            return _headsalltoall(input_t, ctx.shapes, group=ctx.comm_group)
+        return input_t.view_as(input_t)
+
 
 class _SplitSequenceParallelSection(torch.autograd.Function):
     """Sync the input from parallel section."""
@@ -161,7 +169,7 @@ class _SplitSequenceParallelSection(torch.autograd.Function):
         ctx.comm_group = mgroup_
         if mgroup_:
             return _seqalltoall(input_, shapes_, group=mgroup_)
-        return input_
+        return input_.view_as(input_)
 
     @staticmethod
     def backward(ctx, grad_output):
@@ -172,3 +180,9 @@ class _SplitSequenceParallelSection(torch.autograd.Function):
                 None,
             )
         return grad_output, None, None
+
+    @staticmethod
+    def jvp(ctx, input_t, shapes_t, mgroup_t):
+        if ctx.comm_group:
+            return _seqalltoall(input_t, ctx.shapes, group=ctx.comm_group)
+        return input_t.view_as(input_t)
