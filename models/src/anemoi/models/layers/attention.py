@@ -122,6 +122,7 @@ class MultiHeadSelfAttention(nn.Module):
         attn_funcs = {
             "flash_attention": FlashAttentionWrapper,
             "scaled_dot_product_attention": SDPAAttentionWrapper,
+            "jckit_sdpa": JCKitSDPAWrapper,
         }
         assert (
             self.attention_implementation in attn_funcs
@@ -285,6 +286,49 @@ class FlashAttentionWrapper(nn.Module):
             softcap=softcap,
             alibi_slopes=alibi_slopes,
         )
+        out = einops.rearrange(out, "batch grid heads vars -> batch heads grid vars")
+        return out
+    
+    
+class JCKitSDPAWrapper(nn.Module):
+    """Wrapper for JCKit's sdpa."""
+
+    def __init__(self):
+        super().__init__()
+        
+        from anemoi.models.layers.sdpa import sdpa_func
+        
+        self.attention = sdpa_func
+
+    def forward(
+        self,
+        query,
+        key,
+        value,
+        batch_size: int,
+        causal: bool = False,
+        window_size: int = None,
+        dropout_p: float = 0.0,
+        softcap: Optional[float] = None,
+        alibi_slopes: torch.Tensor = None,
+    ):
+        query, key, value = (
+            einops.rearrange(t, "batch heads grid vars -> batch grid heads vars") for t in (query, key, value)
+        )
+
+        alibi_slopes = alibi_slopes.repeat(batch_size, 1).to(query.device) if alibi_slopes is not None else None
+
+        out = self.attention(
+            query,
+            key,
+            value,
+            causal=False,
+            window_size=(window_size, window_size),
+            dropout_p=dropout_p,
+            softcap=softcap,
+            alibi_slopes=alibi_slopes,
+        )
+        
         out = einops.rearrange(out, "batch grid heads vars -> batch heads grid vars")
         return out
 
